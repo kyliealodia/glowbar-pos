@@ -2268,6 +2268,12 @@ function getWorkingDaysSP(yr, mo, from, to, shiftDays){
   return count;
 }
 
+// Weekly pay: the Mon–Sun week's payslip opens on its Sunday (pay day), PH date.
+function isWeeklyPayslipUnlocked(sundayStr){
+  if(!currentUser) return false;
+  if(currentUser.role==='owner'||currentUser.role==='admin') return true;
+  return td()>=sundayStr;
+}
 function isPayslipUnlocked(period, cutoff){
   if(!currentUser) return false;
   if(currentUser.role==='owner'||currentUser.role==='admin') return true;
@@ -2450,6 +2456,16 @@ function renderWeeklyPayslip(userRecord,viewUser){
   const monday=new Date(val+'T00:00:00');
   const sunday=new Date(monday); sunday.setDate(sunday.getDate()+6);
   const start=toDateStr(monday), end=toDateStr(sunday);
+  const payDateLbl=sunday.toLocaleDateString('en-PH',{weekday:'long',month:'long',day:'numeric',year:'numeric'});
+  // Weekly staff are paid on the Sunday that ends the week — staff can't open it before then
+  if(!isWeeklyPayslipUnlocked(end)){
+    el.innerHTML=`<div style="text-align:center;padding:40px 20px;color:#8C7B65;">
+      <div style="font-size:36px;margin-bottom:12px;">🔒</div>
+      <div style="font-size:15px;font-weight:600;color:#2C2318;margin-bottom:6px;">Payslip Locked</div>
+      <div style="font-size:13px;">Your payslip for this week will be available on<br><strong style="color:#B8935A;">${payDateLbl}</strong></div>
+    </div>`;
+    return;
+  }
   const f=fmtPrice;
   const dailyRate=userRecord.dailyRate||0;
   const commRate=userRecord.commission||0;
@@ -2524,6 +2540,8 @@ function renderWeeklyPayslip(userRecord,viewUser){
           <div style="text-align:right;">
             <div style="font-size:13px;font-weight:700;color:#fff;">${viewUser.name}</div>
             <div style="font-size:11px;color:rgba(255,255,255,0.6);">${cap(userRecord.role||'Staff')}</div>
+            <div style="font-size:10px;color:rgba(255,255,255,0.5);margin-top:6px;">Pay Date</div>
+            <div style="font-size:12px;font-weight:600;color:#C9A84C;">${payDateLbl}</div>
           </div>
         </div>
         <div style="padding:14px 20px;">
