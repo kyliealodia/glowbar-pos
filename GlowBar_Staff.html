@@ -1960,9 +1960,9 @@ function renderCutoff(){
   const estMonthlyBasic=Math.round(dailyRate*(userRecord.contractedDays||26));
 
   // Compute monthly statutory amounts first, then halve — no rounding before halving
-  const _moSSS=computeSSS(estMonthlyBasic);
-  const _moPH=computePhilHealth(estMonthlyBasic);
-  const _moPagibig=computePagibig();
+  const _moSSS=computeSSS(estMonthlyBasic,userRecord);
+  const _moPH=computePhilHealth(estMonthlyBasic,userRecord);
+  const _moPagibig=computePagibig(userRecord);
   const _moTaxable=Math.max(0,estMonthlyGross-_moSSS-_moPH-_moPagibig);
 
   function _doRender(sss,philhealth,pagibig,taxForCO,snapshotSavedAt){
@@ -2081,7 +2081,7 @@ function renderCutoff(){
         _doRender(snap.sss,snap.philhealth,snap.pagibig,snap.taxForCO,snap.savedAt);
       } else if(n===1){
         // CO1: deductions based on estMonthlyBasic (schedule-based basic, not gross), halved
-        const _sss=computeSSS(estMonthlyBasic)/2,_ph=computePhilHealth(estMonthlyBasic)/2,_pi=computePagibig()/2,_tax=computeWithholdingTax(_moTaxable)/2;
+        const _sss=computeSSS(estMonthlyBasic,userRecord)/2,_ph=computePhilHealth(estMonthlyBasic,userRecord)/2,_pi=computePagibig(userRecord)/2,_tax=computeWithholdingTax(_moTaxable)/2;
         _doRender(_sss,_ph,_pi,_tax,null);
         savePayslipSnapshot(userId,period,n,{sss:_sss,philhealth:_ph,pagibig:_pi,taxForCO:_tax});
       } else {
@@ -2089,9 +2089,9 @@ function renderCutoff(){
         getPayslipSnapshot(userId,period,1,co1Snap=>{
           let _sss,_ph,_pi;
           if(co1Snap){
-            _sss=computeSSS(estMonthlyBasic)-co1Snap.sss;
-            _ph=computePhilHealth(estMonthlyBasic)-co1Snap.philhealth;
-            _pi=computePagibig()-co1Snap.pagibig;
+            _sss=computeSSS(estMonthlyBasic,userRecord)-co1Snap.sss;
+            _ph=computePhilHealth(estMonthlyBasic,userRecord)-co1Snap.philhealth;
+            _pi=computePagibig(userRecord)-co1Snap.pagibig;
           } else {
             // CO1 not yet frozen — fall back to half-monthly estimate
             _sss=_moSSS/2;_ph=_moPH/2;_pi=_moPagibig/2;
@@ -2104,9 +2104,9 @@ function renderCutoff(){
     });
   } else {
     // No userId — live preview, no freeze
-    const _sss=n===1?computeSSS(estMonthlyBasic)/2:_moSSS/2;
-    const _ph=n===1?computePhilHealth(estMonthlyBasic)/2:_moPH/2;
-    _doRender(_sss,_ph,computePagibig()/2,computeWithholdingTax(_moTaxable)/2,null);
+    const _sss=n===1?computeSSS(estMonthlyBasic,userRecord)/2:_moSSS/2;
+    const _ph=n===1?computePhilHealth(estMonthlyBasic,userRecord)/2:_moPH/2;
+    _doRender(_sss,_ph,computePagibig(userRecord)/2,computeWithholdingTax(_moTaxable)/2,null);
   }
 }
 
@@ -2127,15 +2127,42 @@ function populateMonthSelects(){
 }
 
 // ══ PH STATUTORY DEDUCTIONS ══
-function computeSSS(m){
+// Staff whose monthly contributions are fixed amounts instead of the bracket formulas,
+// keyed by lowercase first name. ee = employee share (deducted), er = employer share.
+const FIXED_GOV_CONTRIB={
+  zara:{sss:{ee:425,er:400},philhealth:{ee:250,er:250},pagibig:{ee:200,er:200}}
+};
+function _fixedGovContrib(u){
+  const first=String(u?.name||'').trim().split(/\s+/)[0].toLowerCase();
+  return first?FIXED_GOV_CONTRIB[first]||null:null;
+}
+function computeSSS(m,u){
+  const fx=_fixedGovContrib(u); if(fx) return fx.sss.ee;
   // 2025 SSS (Circular 2024-006): EE share = 5% of MSC, MSC in ₱500 brackets ₱5,000–₱35,000
   const msc=Math.min(35000,Math.max(5000,Math.round(m/500)*500));
   return msc*0.05;
 }
-function computePhilHealth(m){
+function computePhilHealth(m,u){
+  const fx=_fixedGovContrib(u); if(fx) return fx.philhealth.ee;
   return Math.round(Math.min(Math.max(m*0.05,500),5000)/2);
 }
-function computePagibig(){ return 200; }
+function computePagibig(u){
+  const fx=_fixedGovContrib(u); if(fx) return fx.pagibig.ee;
+  return 200;
+}
+// Employer shares
+function computeSSS_ER(m,u){
+  const fx=_fixedGovContrib(u); if(fx) return fx.sss.er;
+  return Math.round(computeSSS(m)*2); // 2025 SSS: ER = 10% of MSC = 2× EE share
+}
+function computePhilHealth_ER(m,u){
+  const fx=_fixedGovContrib(u); if(fx) return fx.philhealth.er;
+  return computePhilHealth(m);
+}
+function computePagibig_ER(u){
+  const fx=_fixedGovContrib(u); if(fx) return fx.pagibig.er;
+  return 200;
+}
 
 // ══ HALF-DAY / PARTIAL-DAY ATTENDANCE ══
 // Converts a clock-in/clock-out pair into a day fraction (0, 0.5, or 1), rounded to the
@@ -2712,9 +2739,9 @@ const paidDays=daysPresent+leaveDays;
   // contractedDays, defaults 26), not gross or actual days worked, so it stays flat
   // regardless of commission, absences, or half days.
   const estMonthlyBasic=Math.round(dailyRate*(userRecord.contractedDays||26));
-  const sss=computeSSS(estMonthlyBasic);
-  const philhealth=computePhilHealth(estMonthlyBasic);
-  const pagibig=computePagibig();
+  const sss=computeSSS(estMonthlyBasic,userRecord);
+  const philhealth=computePhilHealth(estMonthlyBasic,userRecord);
+  const pagibig=computePagibig(userRecord);
   const govTotal=sss+philhealth+pagibig;
   const taxable=Math.max(0,grossPay-govTotal);
   const withholdingTax=Math.round(computeWithholdingTax(taxable));
@@ -2722,9 +2749,9 @@ const paidDays=daysPresent+leaveDays;
   const netPay=grossPay-totalDeductions;
 
   // Employer shares (informational) — same estMonthlyBasic base as the EE share
-  const sssER=Math.round(computeSSS(estMonthlyBasic)*2); // 2025 SSS: ER = 10% of MSC = 2× EE share
-  const phER=computePhilHealth(estMonthlyBasic);
-  const pagibigER=100;
+  const sssER=computeSSS_ER(estMonthlyBasic,userRecord);
+  const phER=computePhilHealth_ER(estMonthlyBasic,userRecord);
+  const pagibigER=computePagibig_ER(userRecord);
 
   const clinic=S.settings?.clinicName||'GlowBar Beauty Clinic';
   const addr=S.settings?.address||'';
@@ -3775,11 +3802,11 @@ function renderAdminPayroll(){
     // 26), not gross or actual days worked, so contributions stay flat regardless of
     // commission swings or absences.
     const estMonthlyBasic=Math.round(dailyRate*(u.contractedDays||26));
-    const sss=Math.round(computeSSS(estMonthlyBasic)/2);
-    const philhealth=Math.round(computePhilHealth(estMonthlyBasic)/2);
-    const pagibig=Math.round(computePagibig()/2);
+    const sss=Math.round(computeSSS(estMonthlyBasic,u)/2);
+    const philhealth=Math.round(computePhilHealth(estMonthlyBasic,u)/2);
+    const pagibig=Math.round(computePagibig(u)/2);
     const govTotal=sss+philhealth+pagibig;
-    const taxable=Math.max(0,estMonthlyGross-computeSSS(estMonthlyBasic)-computePhilHealth(estMonthlyBasic)-computePagibig());
+    const taxable=Math.max(0,estMonthlyGross-computeSSS(estMonthlyBasic,u)-computePhilHealth(estMonthlyBasic,u)-computePagibig(u));
     const taxForCO=Math.round(computeWithholdingTax(taxable)/2);
     const otherDed=Math.round(otherDeductions/2);
     const totalDed2=govTotal+taxForCO+otherDed;
