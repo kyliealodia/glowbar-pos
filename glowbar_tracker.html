@@ -7,7 +7,7 @@
 <script type="module">
 // ── FIREBASE REALTIME DATABASE SETUP ─────────────────────────────
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getDatabase, ref, get, set, onValue } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+import { getDatabase, ref, get, set, update, onValue } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 
 const firebaseConfig = {
@@ -343,26 +343,25 @@ window.pushMonthlyToPOS = async function(){
       byMonth[month].items.push({ cat: e.cat, amt: e.amt, date: e.date, notes: e.notes || '' });
     });
 
-    // Load existing capital to merge
-    const capRef = ref(db, 'gb/capital');
-    const snap = await get(capRef);
-    const existing = snap.exists() ? snap.val() : {};
-
-    // Merge monthly records
-    const existingRecords = existing.monthlyRecords || [];
+    // Load only the existing monthly records to merge into — gb/capital is shared with
+    // the POS (settings, sponsor, paybacks), so never rewrite the whole object
+    const snap = await get(ref(db, 'gb/capital/monthlyRecords'));
+    const raw = snap.exists() ? snap.val() : [];
+    // Firebase may return arrays as numeric-key objects
+    const existingRecords = (Array.isArray(raw) ? raw : Object.values(raw || {})).filter(r => r != null);
     const mergedRecords = [...existingRecords];
     Object.values(byMonth).forEach(m => {
       const idx = mergedRecords.findIndex(r => r.month === m.month);
       if(idx >= 0){
         mergedRecords[idx].expenses = m.expenses;
-        mergedRecords[idx].net = mergedRecords[idx].revenue - m.expenses;
+        mergedRecords[idx].net = (mergedRecords[idx].revenue || 0) - m.expenses;
         mergedRecords[idx].items = m.items;
       } else {
         mergedRecords.push({ month: m.month, revenue: 0, expenses: m.expenses, net: -m.expenses, items: m.items });
       }
     });
 
-    await set(capRef, { ...existing, monthlyRecords: mergedRecords });
+    await update(ref(db, 'gb/capital'), { monthlyRecords: mergedRecords });
     console.log('GlowBar Tracker: pushed monthly expenses to POS gb/capital');
   } catch(e) {
     console.error('pushMonthlyToPOS error:', e);
@@ -394,10 +393,8 @@ window.pushCapitalToPOS = async function(){
       });
     });
 
-    const capRef = ref(db, 'gb/capital');
-    const snap = await get(capRef);
-    const existing = snap.exists() ? snap.val() : {};
-    await set(capRef, { ...existing, expenses });
+    // Only the expenses child — leaves the POS's settings, sponsor, records and paybacks alone
+    await update(ref(db, 'gb/capital'), { expenses });
     console.log('GlowBar Tracker: pushed', expenses.length, 'capital expenses to POS');
   } catch(e) {
     console.error('pushCapitalToPOS error:', e);
