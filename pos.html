@@ -995,6 +995,7 @@ html{height:-webkit-fill-available;}
               <h3>Transaction History</h3>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <span id="txSelCount" style="display:none;font-size:12px;color:var(--ink3);"></span>
+                <button id="txDateBtn" class="btn btn-outline btn-sm" style="display:none;font-size:11px;" onclick="openTxDateChange()">📅 Change Date</button>
                 <button id="txDeleteBtn" style="display:none;background:var(--danger);color:#fff;border:none;border-radius:8px;padding:5px 12px;font-size:11px;font-weight:600;cursor:pointer;font-family:'Jost',sans-serif;" onclick="openDeleteTxConfirm()">🗑 Delete Selected</button>
                 <button id="txArchiveBtn" class="btn btn-outline btn-sm" onclick="openTxArchive()" style="display:none;font-size:11px;">📦 Deleted Archive</button>
               </div>
@@ -9152,6 +9153,60 @@ function updateTxDeleteBar(){
   const deleteBtn=document.getElementById('txDeleteBtn');
   if(countEl){countEl.textContent=count+' selected';countEl.style.display=count>0?'inline':'none';}
   if(deleteBtn) deleteBtn.style.display=count>0?'inline-block':'none';
+  // Moving a sale's date shifts revenue and staff commission between periods — owner only
+  const dateBtn=document.getElementById('txDateBtn');
+  if(dateBtn) dateBtn.style.display=count>0&&currentUser?.role==='owner'?'inline-block':'none';
+}
+
+// ── Transaction date changes (e.g. sales rung up a day late) ──
+// Dates are entered and shown in Philippine time regardless of the device timezone.
+function _phDateTimeInput(iso){
+  // 'YYYY-MM-DDTHH:MM' in Asia/Manila, for <input type="datetime-local">
+  return new Date(iso).toLocaleString('sv-SE',{timeZone:'Asia/Manila',hour12:false}).replace(' ','T').slice(0,16);
+}
+function _phInputToISO(v){
+  return new Date(v+(v.length===16?':00':'')+'+08:00').toISOString();
+}
+// Last day of the previous month (PH) — e.g. Dec 1 → Nov 30
+function _phPrevMonthEnd(){
+  const [y,m]=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Manila'}).split('-').map(Number);
+  const d=new Date(Date.UTC(y,m-1,0));
+  return d.toISOString().slice(0,10);
+}
+function _saveTxDates(msg){
+  if(!useCloud){setSyncUI(false);showToast('Not saved — not connected to the cloud','err');return;}
+  db.ref('gb/transactions').set(S.transactions)
+    .then(()=>{setSyncUI(true);showToast(msg,'ok');})
+    .catch(e=>{console.warn('Transaction date save failed',e);setSyncUI(false);showToast('Not saved — could not reach the cloud. Check your connection and try again.','err');});
+}
+function openTxDateChange(){
+  if(currentUser?.role!=='owner'){showToast('Owner access only 🔐','err');return;}
+  if(!_selectedTxIds.size) return;
+  document.getElementById('txDateCount').textContent=_selectedTxIds.size;
+  document.getElementById('txDateInput').value=_phPrevMonthEnd();
+  openM('txDateModal');
+}
+function confirmTxDateChange(){
+  if(currentUser?.role!=='owner'){showToast('Owner access only 🔐','err');return;}
+  const date=document.getElementById('txDateInput').value;
+  if(!date){showToast('Pick a date','err');return;}
+  const ids=[..._selectedTxIds];
+  let moved=0;
+  ids.forEach(id=>{
+    const tx=S.transactions.find(t=>String(t.id)===id);
+    if(!tx||!tx.time) return;
+    // Keep each sale's time of day, change only the date
+    const hhmm=_phDateTimeInput(tx.time).slice(11);
+    if(!tx.originalTime) tx.originalTime=tx.time;
+    tx.time=_phInputToISO(date+'T'+hhmm);
+    moved++;
+  });
+  _selectedTxIds=new Set();
+  updateTxDeleteBar();
+  closeM('txDateModal');
+  renderReports();renderDashboard();
+  const lbl=new Date(date+'T12:00:00+08:00').toLocaleDateString('en-PH',{month:'short',day:'numeric',year:'numeric',timeZone:'Asia/Manila'});
+  _saveTxDates(moved+' sale'+(moved!==1?'s':'')+' moved to '+lbl+' ✓');
 }
 
 function openDeleteTxConfirm(){
@@ -12352,6 +12407,10 @@ function openEditTx(txId){
   document.getElementById('txeClient').textContent=tx.client||'—';
   document.getElementById('txeServices').textContent=(tx.items||[]).map(i=>i.name).join(', ')||'—';
   document.getElementById('txeTotal').textContent=fmtPrice(tx.total);
+  // Date & time (PH)
+  document.getElementById('txeTime').value=tx.time?_phDateTimeInput(tx.time):'';
+  const _pmEnd=_phPrevMonthEnd();
+  document.getElementById('txePrevMonthBtn').textContent='↩ '+new Date(_pmEnd+'T12:00:00+08:00').toLocaleDateString('en-PH',{month:'short',day:'numeric',timeZone:'Asia/Manila'});
   // Per-item staff dropdowns
   const _uOpts=(S.users||[]).map(u=>`<option value="${u.name}">${u.name}${u.title?' · '+u.title:''}</option>`).join('');
   document.getElementById('txeItemStaffs').innerHTML=(tx.items||[]).length
@@ -12387,10 +12446,20 @@ function saveEditTx(){
   tx.staff=_primary;
   tx.method=document.getElementById('txeMethod').value||'cash';
   tx.disc=parseFloat(document.getElementById('txeDisc').value)||0;
-  sync('transactions');
+  const _newTime=document.getElementById('txeTime').value;
+  if(_newTime&&tx.time&&_newTime!==_phDateTimeInput(tx.time)){
+    if(!tx.originalTime) tx.originalTime=tx.time;
+    tx.time=_phInputToISO(_newTime);
+  }
   closeM('txEditModal');
-  renderReports();
-  showToast('Transaction updated ✓','ok');
+  renderReports();renderDashboard();
+  _saveTxDates('Transaction updated ✓');
+}
+// Quick-fill: same time of day, last day of the previous month (e.g. Dec 1 → Nov 30)
+function txeMoveToPrevMonthEnd(){
+  const el=document.getElementById('txeTime');
+  const hhmm=(el.value||'').slice(11)||'12:00';
+  el.value=_phPrevMonthEnd()+'T'+hhmm;
 }
 
 // ══ REFUNDS ══
@@ -13347,6 +13416,19 @@ function _buildSignedView(client, formKey, consent){
   </div>
 </div>
 
+<!-- Change Transaction Date Modal -->
+<div class="overlay hidden" id="txDateModal">
+  <div class="modal modal-sm">
+    <div class="modal-hdr"><div class="modal-title">📅 Change Sale Date</div><div class="modal-x" onclick="closeM('txDateModal')">✕</div></div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+      <div style="font-size:13px;color:var(--ink2);line-height:1.6;">Move <strong id="txDateCount"></strong> selected sale(s) to:</div>
+      <div class="form-group"><label class="form-label">New date (Philippine time)</label><input class="form-input" type="date" id="txDateInput"></div>
+      <div style="font-size:11px;color:var(--ink4);line-height:1.5;">Each sale keeps its time of day. Reports, Capital Recovery and staff commission will count it in the new date's period.</div>
+    </div>
+    <div class="modal-footer"><button class="btn btn-outline" onclick="closeM('txDateModal')">Cancel</button><button class="btn btn-gold" onclick="confirmTxDateChange()">Move Sales</button></div>
+  </div>
+</div>
+
 <!-- Deleted Transactions Archive Modal -->
 <div class="overlay hidden" id="txArchiveModal">
   <div class="modal modal-lg" style="max-width:900px;">
@@ -13390,6 +13472,13 @@ function _buildSignedView(client, formKey, consent){
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;"><span style="color:var(--ink3);font-size:11px;">Client</span><span id="txeClient" style="font-weight:600;font-size:13px;"></span></div>
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;"><span style="color:var(--ink3);font-size:11px;">Services</span><span id="txeServices" style="font-size:11px;color:var(--ink3);text-align:right;"></span></div>
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;border-top:1px solid var(--border);padding-top:6px;margin-top:2px;"><span style="color:var(--ink3);font-size:11px;">Total</span><span id="txeTotal" style="font-weight:700;font-size:15px;color:var(--gold-dk);"></span></div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Date &amp; Time (Philippine time)</label>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <input class="form-input" type="datetime-local" id="txeTime" style="flex:1;min-width:190px;">
+          <button type="button" class="btn btn-outline btn-sm" id="txePrevMonthBtn" onclick="txeMoveToPrevMonthEnd()" style="font-size:11px;white-space:nowrap;"></button>
+        </div>
       </div>
       <div class="form-group">
         <label class="form-label">Staff per Service</label>
