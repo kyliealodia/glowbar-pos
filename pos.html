@@ -1210,7 +1210,7 @@ html{height:-webkit-fill-available;}
           <div class="card-hdr" style="background:linear-gradient(135deg,#1A1612,#2D2518);">
             <div>
               <h3 style="color:#E8C97A;margin:0;">🤝 Sponsor Profit Sharing</h3>
-              <div style="font-size:11px;color:rgba(201,168,76,0.5);margin-top:2px;">50% of net profit until ₱500K ROI · 20% after ROI achieved</div>
+              <div style="font-size:11px;color:rgba(201,168,76,0.5);margin-top:2px;">50% of net profit until ₱500K ROI · 20% after ROI achieved · loss months don't count toward ROI</div>
             </div>
             <button class="btn btn-sm" onclick="openSponsorSettings()" style="background:rgba(201,168,76,0.15);border:1px solid rgba(201,168,76,0.3);color:rgba(201,168,76,0.8);font-size:11px;">⚙ Edit Terms</button>
           </div>
@@ -1437,7 +1437,7 @@ html{height:-webkit-fill-available;}
             <div class="manual-sec-title">8. 🏦 Capital Recovery</div>
             <div class="manual-step"><span class="manual-num">1</span><div>Edit the <strong>Initial Capital Breakdown</strong> — tap Edit or ✕ on any item. Use <strong>+ Add Item</strong> to add startup costs.</div></div>
             <div class="manual-step"><span class="manual-num">2</span><div>Tap <strong>+ Add Monthly Record</strong> each month to log revenue and expenses. The system calculates net profit automatically.</div></div>
-            <div class="manual-step"><span class="manual-num">3</span><div>The <strong>🤝 Sponsor Profit Sharing</strong> section automatically calculates how much to pay your sponsor each month — 50% of net profit until ₱500K ROI is reached, then 20% after.</div></div>
+            <div class="manual-step"><span class="manual-num">3</span><div>The <strong>🤝 Sponsor Profit Sharing</strong> section automatically calculates how much to pay your sponsor each month — 50% of net profit until ₱500K ROI is reached, then 20% after. Loss months pay the sponsor nothing and don't reduce the sponsor's ROI progress — the loss is yours, shown as Operating Loss above.</div></div>
             <div class="manual-step"><span class="manual-num">4</span><div>Tap <strong>⚙ Edit Terms</strong> to change the sponsor name, percentages, or ROI target.</div></div>
             <div class="manual-note">💡 The month where you cross the ROI target is automatically split — the portion before ₱500K uses 50%, the portion after uses 20%. No manual calculation needed.</div>
           </div>
@@ -11566,6 +11566,9 @@ function renderSponsor(records){
   }
   if(empty)empty.style.display='none';
 
+  // Sponsor ROI counts profitable months only. Loss months are the owner's to carry
+  // (tracked as Operating Loss in Capital Recovery), so they neither pay the sponsor
+  // nor push the sponsor's ROI progress back.
   let cumNet=0;
   let totalSponsorPaid=0;
   let roiReachedMonth=null;
@@ -11573,7 +11576,7 @@ function renderSponsor(records){
   const rows=records.map(r=>{
     const net=r.net||0;
     const prevCum=cumNet;
-    cumNet+=net;
+    cumNet+=Math.max(0,net);
 
     // Determine rate — may cross ROI threshold mid-month
     let sponsorShare=0;
