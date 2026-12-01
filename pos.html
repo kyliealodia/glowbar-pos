@@ -1136,6 +1136,29 @@ html{height:-webkit-fill-available;}
                 <div style="font-size:9px;color:rgba(255,255,255,0.25);margin-top:2px;">since opening</div>
               </div>
             </div>
+
+            <!-- Operating Loss -->
+            <div id="capLossPanel" style="margin-top:12px;border:1px solid rgba(231,111,96,0.25);background:rgba(231,111,96,0.06);border-radius:12px;padding:12px 14px;">
+              <div style="font-size:9px;color:rgba(240,150,140,0.75);text-transform:uppercase;letter-spacing:1.5px;margin-bottom:8px;">📉 Operating Loss</div>
+              <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;">
+                <div>
+                  <div style="font-size:9px;color:rgba(255,255,255,0.3);text-transform:uppercase;letter-spacing:1px;margin-bottom:4px;">Current Loss</div>
+                  <div style="font-family:'Cormorant Garamond',serif;font-size:17px;color:#F0968C;" id="capLossAmt">₱0</div>
+                  <div style="font-size:9px;color:rgba(255,255,255,0.25);margin-top:2px;">monthly profits combined</div>
+                </div>
+                <div>
+                  <div style="font-size:9px;color:rgba(255,255,255,0.3);text-transform:uppercase;letter-spacing:1px;margin-bottom:4px;">Loss Months</div>
+                  <div style="font-family:'Cormorant Garamond',serif;font-size:17px;color:#F0968C;" id="capLossMonths">0</div>
+                  <div style="font-size:9px;color:rgba(255,255,255,0.25);margin-top:2px;" id="capLossMonthsSub">no losing months</div>
+                </div>
+                <div>
+                  <div style="font-size:9px;color:rgba(255,255,255,0.3);text-transform:uppercase;letter-spacing:1px;margin-bottom:4px;">Loss Recovered By</div>
+                  <div style="font-family:'Cormorant Garamond',serif;font-size:17px;color:#E8C97A;" id="capLossRecoverBy">—</div>
+                  <div style="font-size:9px;color:rgba(255,255,255,0.25);margin-top:2px;" id="capLossRecoverSub">at current rate</div>
+                </div>
+              </div>
+              <div id="capLossMsg" style="font-size:11px;color:rgba(255,255,255,0.45);margin-top:9px;line-height:1.5;"></div>
+            </div>
           </div>
         </div>
 
@@ -10404,14 +10427,51 @@ function renderCapital(){
   const avgMonthly=last3.length?last3.reduce((s,r)=>s+(r.net||0),0)/last3.length:0;
   set('capAvgMonthly')(fp(Math.round(avgMonthly)));
 
+  // Operating loss: how far the combined monthly nets are below zero. Paybacks don't
+  // offset it — they come from savings, not from the business. Profit has to earn this
+  // back before it starts counting toward the capital still to recover.
+  const netTotal=records.reduce((s,r)=>s+(r.net||0),0);
+  const loss=Math.max(0,-netTotal);
+  const lossRecs=records.filter(r=>(r.net||0)<0);
+  const lossMonthsTotal=lossRecs.reduce((s,r)=>s-(r.net||0),0);
+  // Counted from the current month in Philippine time, whatever the device timezone
+  const monthsFromNow=n=>{const [y,m]=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Manila'}).split('-').map(Number);return new Date(y,m-1+n,1).toLocaleDateString('en-PH',{month:'short',year:'numeric'});};
+  set('capLossAmt')(fp(loss));
+  set('capLossMonths')(lossRecs.length+' of '+records.length);
+  set('capLossMonthsSub')(lossRecs.length?fp(lossMonthsTotal)+' lost in those months':'no losing months');
+  const lossByEl=document.getElementById('capLossRecoverBy');
+  let lossMsg='';
+  if(lossByEl){
+    lossByEl.style.color='';
+    if(!records.length){lossByEl.textContent='—';set('capLossRecoverSub')('add monthly records');lossMsg='';}
+    else if(loss<=0){
+      lossByEl.textContent='No loss ✓';lossByEl.style.color='#8FD4A8';set('capLossRecoverSub')('profits are above zero');
+      lossMsg=lossRecs.length?'Earlier losses ('+fp(lossMonthsTotal)+') have already been covered by profitable months.':'';
+    } else if(avgMonthly>0){
+      const lm=Math.ceil(loss/avgMonthly);
+      lossByEl.textContent=monthsFromNow(lm);
+      set('capLossRecoverSub')('about '+lm+' month'+(lm>1?'s':'')+' at '+fp(Math.round(avgMonthly))+'/mo');
+      lossMsg='The business is '+fp(loss)+' in the red overall. At the last 3 months\' average profit of '+fp(Math.round(avgMonthly))+', that loss is earned back in about '+lm+' month'+(lm>1?'s':'')+' ('+monthsFromNow(lm)+'). Monthly profit only starts paying back your capital after that.';
+    } else {
+      lossByEl.textContent='Not yet';lossByEl.style.color='#F0968C';
+      set('capLossRecoverSub')('recent months not profitable');
+      lossMsg='The business is '+fp(loss)+' in the red overall, and the last '+last3.length+' month'+(last3.length>1?'s':'')+' averaged '+(avgMonthly<0?'a loss of '+fp(Math.round(-avgMonthly)):fp(Math.round(avgMonthly)))+'. A recovery date can be estimated once the average monthly profit is above zero.';
+    }
+  }
+  set('capLossMsg')(lossMsg);
+  const lossMsgEl=document.getElementById('capLossMsg');
+  if(lossMsgEl) lossMsgEl.style.display=lossMsg?'block':'none';
+
+  // Break-even needs the operating loss earned back first, then the remaining capital
+  const toEarn=remaining+loss;
   const beEl=document.getElementById('capBreakEven');
   if(beEl){
     if(avgMonthly>0&&remaining>0){
-      const ml=Math.ceil(remaining/avgMonthly);
-      const bd=new Date(); bd.setMonth(bd.getMonth()+ml);
-      beEl.textContent=bd.toLocaleDateString('en-PH',{month:'short',year:'numeric'});
+      const ml=Math.ceil(toEarn/avgMonthly);
+      beEl.textContent=monthsFromNow(ml);
       beEl.style.color='';
     } else if(remaining<=0){beEl.textContent='Achieved! 🎉';beEl.style.color='var(--success)';}
+    else if(records.length){beEl.textContent='Not yet';beEl.style.color='';}
     else{beEl.textContent='Add data';beEl.style.color='';}
   }
 
@@ -10421,6 +10481,7 @@ function renderCapital(){
     else if(pct>=75) statusEl.textContent='Almost there! '+pct.toFixed(1)+'% recovered — just '+fp(remaining)+' to go.';
     else if(pct>=50) statusEl.textContent='Halfway! You\'ve recovered '+pct.toFixed(1)+'% of your investment.';
     else if(pct>0) statusEl.textContent='Recovery underway — '+fp(totalRecovered)+' earned back so far.';
+    else if(loss>0) statusEl.textContent='Operating at a loss of '+fp(loss)+' so far — recovery starts once monthly profits cover it.';
     else statusEl.textContent='Add your monthly profit records to begin tracking your capital recovery.';
   }
 
@@ -10429,7 +10490,7 @@ function renderCapital(){
   renderCapPaybacks();
   renderCapExpenses();
   renderCapChart(capRows,invested);
-  renderCapInsight(totalRecovered,invested,avgMonthly,remaining,pct);
+  renderCapInsight(totalRecovered,invested,avgMonthly,toEarn,pct);
   renderSponsor(records);
 }
 
@@ -10540,12 +10601,12 @@ function renderCapInsight(recovered,invested,avgMonthly,remaining,pct){
   if(!el)return;
   const ml=avgMonthly>0?Math.ceil(remaining/avgMonthly):null;
   let txt='';
-  if(pct>=100) txt='🎉 You\'ve fully recovered your ₱'+fp(invested)+' capital! GlowBar is now generating pure profit. Consider reinvesting in a new machine or marketing campaign.';
+  if(pct>=100) txt='🎉 You\'ve fully recovered your '+fp(invested)+' capital! GlowBar is now generating pure profit. Consider reinvesting in a new machine or marketing campaign.';
   else if(ml&&ml<=3) txt='🔥 Almost there! At '+fp(Math.round(avgMonthly))+'/month average profit, you\'ll recover your full capital in just '+ml+' more month'+(ml>1?'s':'')+'.';
-  else if(ml&&ml<=12) txt='📈 On track! At '+fp(Math.round(avgMonthly))+'/month, you\'ll recover your ₱'+fp(invested)+' investment in approximately '+ml+' more months. Boosting repeat bookings by 20% could cut this timeline significantly.';
+  else if(ml&&ml<=12) txt='📈 On track! At '+fp(Math.round(avgMonthly))+'/month, you\'ll recover your '+fp(invested)+' investment in approximately '+ml+' more months. Boosting repeat bookings by 20% could cut this timeline significantly.';
   else if(ml) txt='💡 You\'ve recovered '+pct.toFixed(1)+'% so far. At your current rate, full break-even is about '+ml+' months away. Focus on package upsells and machine utilization to accelerate recovery.';
   else if(recovered>0) txt='You\'ve recovered '+fp(recovered)+' ('+pct.toFixed(1)+'%) of your capital. Add more monthly records to get a precise break-even forecast.';
-  else txt='Add your monthly revenue and expenses to start tracking your ₱'+fp(invested)+' capital recovery. Pre-loaded expenses total ₱'+fp((S.capital?.expenses||[]).reduce((s,e)=>s+(e.amt||0),0))+'.';
+  else txt='Add your monthly revenue and expenses to start tracking your '+fp(invested)+' capital recovery. Pre-loaded expenses total '+fp((S.capital?.expenses||[]).reduce((s,e)=>s+(e.amt||0),0))+'.';
   el.textContent=txt;
 }
 
