@@ -1907,7 +1907,7 @@ html{height:-webkit-fill-available;}
       <div id="instPlanSummary" style="display:none;margin-top:8px;border-top:1px solid var(--border2);padding-top:8px;"></div>
     </div>
 
-    <button class="btn btn-gold btn-lg" onclick="confirmPay()" style="margin-top:14px;">✓ Confirm Payment</button>
+    <button class="btn btn-gold btn-lg" id="confirmPayBtn" onclick="confirmPay()" style="margin-top:14px;">✓ Confirm Payment</button>
   </div>
 </div>
 
@@ -5454,11 +5454,21 @@ function stopRefCam(){
 }
 
 function confirmPay(){
-  // Guard against double-click / double-submit
-  const _confirmBtn=document.querySelector('#payModal .btn-gold');
+  // Guard against double-click / double-submit. The button is always re-enabled when
+  // checkout finishes — success, validation stop or error — or the next sale is blocked.
+  const _confirmBtn=document.getElementById('confirmPayBtn');
   if(_confirmBtn&&_confirmBtn.disabled)return;
   if(_confirmBtn)_confirmBtn.disabled=true;
-  const _reenableBtn=()=>{if(_confirmBtn)_confirmBtn.disabled=false;};
+  try{
+    _confirmPayCore();
+  }catch(e){
+    console.error('Checkout failed',e);
+    showToast('Payment could not be completed — please try again. ('+(e&&e.message||e)+')','err');
+  }finally{
+    if(_confirmBtn)_confirmBtn.disabled=false;
+  }
+}
+function _confirmPayCore(){
   const method=document.querySelector('.pay-m.sel')?.dataset.m||'cash';
   // Split payment
   const isSplit=document.getElementById('splitPayToggle')?.checked;
@@ -5480,11 +5490,10 @@ function confirmPay(){
   const scpwdEnabled=document.getElementById('scpwdToggle')?.checked;
   const scpwdType=document.getElementById('scpwdType')?.value||'SC';
   const scpwdId=(document.getElementById('scpwdIdNum')?.value||'').trim();
-  if(scpwdEnabled&&!scpwdId){showToast('SC/PWD ID number is required','err');_reenableBtn();return;}
+  if(scpwdEnabled&&!scpwdId){showToast('SC/PWD ID number is required','err');return;}
   const scpwdDiscAmt=scpwdEnabled?Math.round(afterDisc*0.20*100)/100:0;
   const afterScpwd=afterDisc-scpwdDiscAmt;
-  const vatOn=false;
-  if(scpwdEnabled) vatOn=false;
+  const vatOn=false; // VAT is off (and SC/PWD sales are VAT-exempt anyway)
   const vat=vatOn?afterScpwd*0.12:0;
   const total=afterScpwd+tip+vat;
   // OR Number (BIR Official Receipt)
